@@ -11,7 +11,15 @@ from .definition import Depth, ResolutionDefinition
 from .embedding import HashingEmbedder, OpenAIEmbedder, cosine
 from .evaluation import Scorecard, score
 from .golden import GoldenRecord, GoldenStore
-from .judge import Judge, JudgeProvider, OpenAIJudge, SchemaError, parse_verdict
+from .judge import (
+    AssignmentModel,
+    Judge,
+    JudgeProvider,
+    JudgeResponse,
+    OpenAIJudge,
+    SchemaError,
+    parse_verdict,
+)
 from .model import Decision, Mention, Resolution, ReviewItem, RunReport
 from .normalize import Normalized, normalize, normalize_all
 from .workflow import Workflow, WorkflowResult, run_once
@@ -20,6 +28,7 @@ __all__ = [
     "Cluster", "cluster", "Answer", "load_answered", "pending_count", "sync_queue",
     "Depth", "ResolutionDefinition", "HashingEmbedder", "OpenAIEmbedder", "cosine",
     "Scorecard", "score", "GoldenRecord", "GoldenStore", "Judge", "JudgeProvider",
+    "JudgeResponse", "AssignmentModel",
     "OpenAIJudge", "SchemaError", "parse_verdict", "Decision", "Mention", "Resolution",
     "ReviewItem", "RunReport", "Normalized", "normalize", "normalize_all",
     "Workflow", "WorkflowResult", "run_once",

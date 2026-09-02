@@ -9,7 +9,7 @@ description = "A closed-loop entity resolution workflow: normalize, recall, clus
 readme = "README.md"
 requires-python = ">=3.11"
 license = {text = "MIT"}
-dependencies = []
+dependencies = ["pydantic>=2.7"]
 
 [project.optional-dependencies]
 openai = ["openai>=1.0"]

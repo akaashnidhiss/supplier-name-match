@@ -86,9 +86,14 @@ test, not by inspection.
 source system. Downstream joins fail against every table, and nobody can trace
 where the name came from.
 
-**Guard.** The canonical must be one of the input names, enforced in the
-parser rather than requested in the prompt. Hallucination becomes a mechanical
+**Guard.** The canonical must be one of the input names, enforced by a Pydantic
+`model_validator` that receives the sent names as validation context, rather
+than merely requested in the prompt. Hallucination becomes a mechanical
 validation error.
+
+A provider's structured-output mode does not cover this. It enforces the
+schema, which is shape only; whether a value was *selected from the input* or
+invented depends on the request, and no static schema can say.
 
 **Test.** `test_canonical_must_come_from_the_input`.
 
@@ -100,10 +105,11 @@ validation error.
 repeatedly. Re-issuing an identical prompt mostly reproduces the identical bad
 response.
 
-**Guard.** One repair pass carrying the *exact* validator message and the
-malformed payload. Naming the violation — "canonical 'Acme Corporation Inc' is
-not one of the input names" — fixes far more reliably than re-asking. A second
-failure abstains the cluster.
+**Guard.** One repair pass carrying Pydantic's error list and the malformed
+payload — field path and reason per error, e.g.
+`assignments.0.confidence: Input should be a valid number`. Naming the
+violation fixes far more reliably than re-asking. A second failure abstains the
+cluster.
 
 **Test.** `test_repair_pass_feeds_the_exact_validator_error_back`,
 `test_two_failures_abstain_rather_than_guess`.

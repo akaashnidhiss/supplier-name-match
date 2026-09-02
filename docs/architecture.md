@@ -89,9 +89,12 @@ their work.
 
 ## Trust boundaries
 
-- **Model output is untrusted.** A canonical name must be one of the input
-  names, checked in the parser. Confidence is bounded and checked. A response
-  that fails twice is abstained, never guessed at.
+- **Model output is untrusted.** The response is parsed into `JudgeResponse`;
+  bounds come from `Field` constraints and the selection-not-invention rule from
+  a `model_validator` carrying the sent names as context. A response that fails
+  twice is abstained, never guessed at. Where the provider supports structured
+  output the same model is sent as the response format, but local validation
+  still runs, because the provider can only enforce shape.
 - **Human input is trusted but not unexamined.** A reviewer's answer outranks
   any model output permanently. It is still checked against existing entities
   first, because a reviewer cannot see the whole store and may create a

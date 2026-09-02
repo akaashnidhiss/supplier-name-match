@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from entity_resolution import ResolutionDefinition, SchemaError, parse_verdict
+from entity_resolution import JudgeResponse, ResolutionDefinition, SchemaError, parse_verdict
 from entity_resolution.judge import Judge
 from tests.fakes import FakeJudge, ScriptedJudge
 
@@ -35,9 +35,12 @@ def test_duplicate_member_is_rejected():
 
 
 def test_confidence_must_be_a_bounded_number():
-    with pytest.raises(SchemaError, match="within"):
+    """Bounds come from the Field constraint, not hand-written checks."""
+    with pytest.raises(SchemaError, match="less than or equal to 1"):
         parse_verdict(payload(confidence=4), MEMBERS)
-    with pytest.raises(SchemaError, match="must be a number"):
+    with pytest.raises(SchemaError, match="greater than or equal to 0"):
+        parse_verdict(payload(confidence=-0.5), MEMBERS)
+    with pytest.raises(SchemaError, match="valid number"):
         parse_verdict(payload(confidence="high"), MEMBERS)
 
 
@@ -80,3 +83,46 @@ def test_fake_judge_output_satisfies_the_schema():
     raw = FakeJudge(definition).complete("", f'Candidate names:\n{json.dumps(MEMBERS)}\n\nReturn now.')
     verdict = parse_verdict(raw, MEMBERS)
     assert {item.member for item in verdict.assignments} == set(MEMBERS)
+
+
+def test_schema_error_keeps_the_underlying_validation_error():
+    """The repair prompt needs the structured errors, not just a string."""
+    from pydantic import ValidationError
+
+    try:
+        parse_verdict(payload(confidence=9), MEMBERS)
+    except SchemaError as error:
+        assert isinstance(error.cause, ValidationError)
+        assert error.cause.error_count() == 1
+        assert error.cause.errors()[0]["loc"] == ("assignments", 0, "confidence")
+    else:
+        raise AssertionError("expected a SchemaError")
+
+
+def test_extra_fields_do_not_cost_a_repair_round_trip():
+    """A stray key means the model still answered. Do not spend a call on it."""
+    verdict = parse_verdict(payload(notes="something the model added"), MEMBERS)
+    assert verdict.assignments[0].member == "acme"
+
+
+def test_missing_required_field_is_rejected():
+    bad = json.dumps({"assignments": [{"member": "acme", "confidence": 0.9}]})
+    with pytest.raises(SchemaError, match="canonical"):
+        parse_verdict(bad, MEMBERS)
+
+
+def test_the_response_model_is_usable_as_a_provider_response_format():
+    """It has to serialise to a JSON schema for structured-output mode."""
+    schema = JudgeResponse.model_json_schema()
+    assert "assignments" in schema["properties"]
+    fields = schema["$defs"]["AssignmentModel"]["properties"]
+    assert {"member", "canonical", "confidence"} <= set(fields)
+
+
+def test_shape_validation_still_runs_without_the_allowed_context():
+    """A provider schema guarantees shape; only context guarantees semantics."""
+    response = JudgeResponse.model_validate(json.loads(payload(canonical="invented")))
+    assert response.assignments[0].canonical == "invented"
+
+    with pytest.raises(SchemaError, match="never invented"):
+        parse_verdict(payload(canonical="invented"), MEMBERS)

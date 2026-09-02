@@ -88,8 +88,15 @@ clustering bias and the judge's freedom to split are one decision, not two.
 that appears nowhere in the data. Downstream joins then fail on a name no
 source system has ever seen.
 
-**Decision.** The canonical must be one of the input names, enforced in the
-parser. Hallucination becomes a mechanical validation error.
+**Decision.** The canonical must be one of the input names, enforced by a
+Pydantic `model_validator` that reads the sent names from validation context.
+Hallucination becomes a mechanical validation error.
+
+Structured-output mode alone does not achieve this: a JSON schema is a
+statement about types, and "must be one of the values in my request" is not a
+type. The schema is still sent where the provider supports it — it catches
+shape errors a round-trip earlier — but the semantic constraint is enforced
+locally.
 
 **Cost.** If every spelling in a cluster is poor, the canonical is poor. The
 alternative — free generation — is unjoinable, which is worse.

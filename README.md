@@ -159,15 +159,29 @@ and a name that arrives by that fuzzy rung is then recorded, so the next run
 answers it on the cheap rung. Only what survives both gets clustered.
 
 **The judge selects, it never invents.** A canonical name must be one of the
-input names, enforced in the parser. That turns hallucination from a semantic
-problem into a mechanical validation error.
+input names, enforced by a Pydantic `model_validator`. That turns hallucination
+from a semantic problem into a mechanical validation error.
 
-**Bad output gets one targeted repair, then abstains.** The exact validator
-message goes back with the malformed payload — *"canonical 'Acme Corporation
-Inc' is not one of the input names"* fixes far more reliably than re-asking the
-original question. A second failure abstains to the review queue. The workflow
-never falls back to a guess, because a confident wrong merge costs a record
-that every later run inherits, while an abstention costs one review row.
+This is also why a provider's structured-output mode is not sufficient on its
+own. A JSON schema guarantees *shape* — right keys, right types. It cannot
+express "`canonical` must be one of the names I just sent you", because that
+constraint depends on the request. So `JudgeResponse` is passed to the provider
+as the response format where supported, **and** re-validated locally with the
+allowed names in the validation context. The two catch different things.
+
+**Bad output gets one targeted repair, then abstains.** Pydantic's error trace
+goes back with the malformed payload:
+
+```
+assignments.0.confidence: Input should be a valid number, unable to parse string as a number
+assignments.0.canonical: 'Acme Corporation Inc' is not one of the input names;
+  canonical must be selected from the input, never invented
+```
+
+Naming the violation fixes far more reliably than re-asking the original
+question. A second failure abstains to the review file. The workflow never
+falls back to a guess, because a confident wrong merge costs a record that
+every later run inherits, while an abstention costs one review row.
 
 **Resolution depth is a parameter, not a constant.** `Schneider Electric
 Industries` and `Schneider Electric SE` are one entity for spend consolidation
@@ -276,12 +290,12 @@ src/entity_resolution/
   normalize.py     deterministic cleaning
   embedding.py     provider port + offline hashing embedder
   cluster.py       single-linkage grouping over the similarity graph
-  judge.py         adjudication, schema validation, repair, abstention
+  judge.py         Pydantic response contract, repair ladder, abstention
   golden.py        the memory, and the ingestion guard
   corrections.py   the review file
   evaluation.py    weighted accuracy and the CI gate
 ```
 
-No third-party dependencies. `pip install -e ".[dev]" && pytest` — 59 tests,
+One dependency, `pydantic`. `pip install -e ".[dev]" && pytest` — 64 tests,
 covering the loop, identity, the ingestion guard, the repair ladder and the
 weighted gate.
