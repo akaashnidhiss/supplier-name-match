@@ -253,10 +253,16 @@ The honest limits of the offline path are pinned as tests, not hidden:
 hashing embedder *fails* to catch `PWC` / `PricewaterhouseCoopers`, so the gap
 is documented rather than discovered.
 
-## Why it is built this way
+## Documentation
 
-[docs/design-notes.md](docs/design-notes.md) records each decision with the
-failure that motivated it and what it costs — including the bugs the test suite
+- [Architecture](docs/architecture.md) — the three responsibilities, what each
+  stage may and may not decide, the cost model, and how it maps to a
+  queue-driven deployment.
+- [Failure modes](docs/failure-modes.md) — twelve ways entity resolution goes
+  wrong at scale, the guard for each, and a closing section on what this
+  design does *not* protect against.
+- [Design notes](docs/design-notes.md) — each decision with the failure that
+  motivated it and what it costs — including the bugs the test suite
 found while this was being written: singletons never being remembered, dotted
 legal forms like `S.A.` never matching, a name/vector desync that would have
 corrupted recall silently, and identity keyed on the lossy normalized form.
