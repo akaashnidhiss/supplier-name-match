@@ -1,0 +1,248 @@
+# Entity Resolution Workflow
+
+Messy entity names in, one canonical entity out — and the system gets cheaper
+every time it runs, because it remembers what people told it.
+
+This is the resolution logic behind supplier normalization in a spend
+analytics platform, extracted as a reference implementation. It is a library
+and a CLI, not a deployment: the same steps run as separate workers behind a
+queue in production. See [Where this sits](#where-this-sits-in-a-real-system).
+
+```
+                        ┌──────────────────────────────┐
+                        │   golden store               │
+                        │   entity name → recorded     │
+                        │   names it has resolved      │
+                        └───────┬──────────────▲───────┘
+                                │ recall       │ promote
+                                ▼              │
+raw names ──▶ normalize ──▶ recall ──▶ cluster ──▶ judge ──▶ resolved output
+                              │                      │
+                              │ hit                  │ unsure
+                              ▼                      ▼
+                        (no inference)         review.csv ──▶ a human fills
+                                                    ▲          in the answer
+                                                    └──────────────┘
+                                              read as truth on the next run
+```
+
+## The problem
+
+Raw string matching fails on business entities, and so does naive embedding.
+`Schneider Energy` and `Chevron Energy` are different companies, but embed the
+raw strings and `Energy` dominates the vector — the sector word is the longest
+shared signal, so unrelated vendors collapse into one cluster. Meanwhile
+`Schneider Electric SE`, `SCHNEIDER ELECTRIC INDUSTRIES SAS` and
+`Schneider Electric Solutions Ltd` are one company wearing three legal suffixes.
+
+So the fix is not a bigger model. It is stripping the noise *before* the
+vector is computed, then spending inference only where the remaining distance
+is genuinely ambiguous.
+
+## The loop
+
+Most pipelines that use an LLM to normalize entities pay full price on every
+run. This one pays for what is *new*:
+
+1. **A run writes what it could not decide** to `review.csv`, with the
+   `canonical` column blank.
+2. **A person fills that column in.** In this repo that is a spreadsheet; in a
+   deployment it is the table the review UI writes to.
+3. **The next run reads that file first** and writes those rows into the golden
+   store as verified truth, before it does anything else.
+
+A name a human has answered is never sent to a model again. The golden store
+is the memory:
+
+```json
+{
+  "entity_name": "Schneider Electric SE",
+  "recorded_names": ["schneider electric", "schneider electric systems usa"],
+  "confidence": 0.95,
+  "verified_by_human": true
+}
+```
+
+Run the demo twice and watch the second run cost nothing:
+
+```bash
+pip install -e .
+entity-resolution resolve --input examples/suppliers.csv --workspace .workspace
+entity-resolution resolve --input examples/suppliers.csv --workspace .workspace
+```
+
+| | run 1 | run 2 |
+|---|---|---|
+| judge calls | 1 | **0** |
+| embeddings computed | 8 | **0** |
+| deflection rate | 0.00 | **1.00** |
+
+The store it built is meant to be read without opening the code:
+
+```
+Chevron Products Company    <- ['chevron']
+Schneider Electric SE       <- ['schneider electric']
+Schneider Energy Inc        <- ['schneider']
+Siemens AG                  <- ['siemens']
+```
+
+`Schneider Electric` and `Schneider Energy` stayed apart, which is the whole
+point of normalizing before embedding.
+
+## Guarding the write path
+
+The loop has one failure it cannot detect after the fact: **the same company
+admitted twice under two names.** A reviewer who has never seen the existing
+record validates `PWC` as an entity while `PricewaterhouseCoopers` is already
+on file. Now two records accumulate aliases independently, and nothing
+downstream can say which is right.
+
+So validation is checked *before* it is admitted. Every proposed entity name is
+compared against the entities already in the store; a close match is refused
+and returned to a human with the record it appears to duplicate:
+
+```
+proposed entity 'Schneider Electrics' resembles existing entity
+'Schneider Electric' at 0.984; confirm they are distinct before
+admitting a second entity
+```
+
+Recall asks *"which entity is this name?"*. This asks the opposite —
+*"is this 'new' entity one we already have?"* — and it is the reason the loop
+can accept human input without drifting.
+
+## Design decisions
+
+**Cluster loosely, judge strictly.** Clustering proposes; it decides nothing.
+A false merge it proposes is caught downstream, because the judge may split one
+cluster into several entities. A true match it drops is invisible and
+permanent. So the cluster bar sits at 0.62 and the recall bar at 0.93 —
+answering from memory has to be a stricter test than proposing a merge, and the
+definition refuses to construct if it isn't.
+
+**Recall is a ladder, cheapest rung first.** An exact match against a recorded
+name needs no vector at all, so a fully warm run never calls the embedder.
+Only misses get embedded and checked against entity centroids. Only what
+survives both gets clustered.
+
+**The judge selects, it never invents.** A canonical name must be one of the
+input names, enforced in the parser. That turns hallucination from a semantic
+problem into a mechanical validation error.
+
+**Bad output gets one targeted repair, then abstains.** The exact validator
+message goes back with the malformed payload — *"canonical 'Acme Corporation
+Inc' is not one of the input names"* fixes far more reliably than re-asking the
+original question. A second failure abstains to the review queue. The workflow
+never falls back to a guess, because a confident wrong merge costs a record
+that every later run inherits, while an abstention costs one review row.
+
+**Resolution depth is a parameter, not a constant.** `Schneider Electric
+Industries` and `Schneider Electric SE` are one entity for spend consolidation
+and two for benchmarking. `--depth PARENT` rolls divisions up; `OPERATING_UNIT`
+keeps them apart. A workflow that hardcodes one is wrong for half its callers.
+
+**Changing the rules starts a fresh scope.** Records are keyed by
+`definition@version`. Bump the version — new noise tokens, a different depth —
+and old answers are not inherited, because the rules that produced them no
+longer apply.
+
+## Evaluation: why 96% accuracy can be a bad run
+
+Plain accuracy is the wrong metric when errors have unequal cost. Classify
+9,999 small line items correctly and misfile one $15M IT contract as office
+supplies, and you score 99.99% while the client's category baseline is wrong by
+$15M.
+
+`test_one_large_error_sinks_weighted_accuracy_while_plain_accuracy_holds`
+pins exactly that shape: 999 correct \$50 rows and one wrong \$15M row scores
+`accuracy 0.999` and `weighted_accuracy 0.003`.
+
+So every mention carries a business weight, and the CI gate runs on the
+weighted number:
+
+```bash
+entity-resolution evaluate --input examples/suppliers.csv \
+  --truth examples/truth.csv --min-weighted-accuracy 0.95
+```
+
+```json
+{ "accuracy": 0.8667, "weighted_accuracy": 0.9012, "errors": 2,
+  "largest_error": { "raw": "Siemens Energy Global GmbH", "weight": 2750000.0,
+                     "got": "Siemens AG" } }
+```
+
+```
+FAIL weighted_accuracy=0.9012 < 0.9500
+```
+
+That is the offline double failing the gate, and it should. Both misses need
+world knowledge it does not have — that `Siemens Energy Global` is a separate
+listed company from `Siemens AG`, and that `Aktiengesellschaft` is what `AG`
+abbreviates. The gap between this and 1.0 is what a real model is being paid
+to close, and the gate is what stops the difference shipping unnoticed.
+
+The gap between the two accuracy numbers is what to watch. When weighted
+accuracy trails plain accuracy, the errors are concentrated in the rows that
+matter and the average is hiding them.
+
+## Where this sits in a real system
+
+This repository is the resolution logic, not the topology. Each step is a pure
+function of its input and the store, so the sequence in `workflow.py` is one
+way to run it — the way that makes it testable — not the only way.
+
+| Step | In this repo | In a deployment |
+|---|---|---|
+| normalize, cluster | in-process | batch job over the spend extract |
+| embed, judge | provider port | hosted embedding + chat deployments |
+| golden store | `golden_store.json` | shared table + vector index |
+| review file | `review.csv` | the table the review UI writes to |
+| orchestration | one CLI call | queue-driven workers, one per step |
+
+The two pieces of shared state — the golden store and the review table — are
+what the workers coordinate through. Everything else is stateless.
+
+## Providers
+
+Both ports default to something runnable offline so the demo needs no key.
+
+- **Embeddings.** `HashingEmbedder` (default) is character n-gram hashing:
+  deterministic, no network, real lexical signal. It knows nothing about the
+  world, so `IBM` and `International Business Machines` stay apart under it.
+  `OpenAIEmbedder` swaps in and changes nothing else.
+- **Judge.** `--judge openai` calls a real model. `--judge fake` uses the
+  deterministic double in `tests/fakes.py`, which matches on token overlap
+  only. It is a test double, not a fallback — the library ships no stand-in of
+  its own, and the workflow will never silently substitute one for a model.
+
+The honest limits of the offline path are pinned as tests, not hidden:
+`test_lexically_distant_duplicates_need_a_semantic_embedder` asserts that the
+hashing embedder *fails* to catch `PWC` / `PricewaterhouseCoopers`, so the gap
+is documented rather than discovered.
+
+## Why it is built this way
+
+[docs/design-notes.md](docs/design-notes.md) records each decision with the
+failure that motivated it and what it costs — including the four bugs the test
+suite found while this was being written: singletons never being remembered,
+dotted legal forms like `S.A.` never matching, an alias/vector desync that
+would have corrupted recall silently, and `CHEVRON U.S.A. INC.` being chosen as
+an entity label over `Chevron Products Company`.
+
+## Layout
+
+```
+src/entity_resolution/
+  model.py         mentions, resolutions, run report
+  definition.py    the injected domain contract: noise, depth, thresholds
+  normalize.py     deterministic cleaning
+  embedding.py     provider port + offline hashing embedder
+  cluster.py       single-linkage grouping over the similarity graph
+  judge.py         adjudication, schema validation, repair, abstention
+  golden.py        the memory, and the ingestion guard
+  corrections.py   the review file
+  evaluation.py    weighted accuracy and the CI gate
+```
+
+No third-party dependencies. `pip install -e ".[dev]" && pytest` — 53 tests,
+covering the loop, the ingestion guard, the repair ladder and the weighted gate.
