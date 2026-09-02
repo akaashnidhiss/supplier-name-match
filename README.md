@@ -73,21 +73,53 @@ entity-resolution resolve --input examples/suppliers.csv --workspace .workspace
 
 | | run 1 | run 2 |
 |---|---|---|
-| judge calls | 1 | **0** |
+| judge calls | 5 | **0** |
 | embeddings computed | 8 | **0** |
 | deflection rate | 0.00 | **1.00** |
 
 The store it built is meant to be read without opening the code:
 
 ```
-Chevron Products Company    <- ['chevron']
-Schneider Electric SE       <- ['schneider electric']
-Schneider Energy Inc        <- ['schneider']
-Siemens AG                  <- ['siemens']
+ABB Ltd                    <- ['A.B.B. Group Holdings', 'ABB Ltd']
+Chevron Products Company   <- ['CHEVRON U.S.A. INC.', 'Chevron Energy Solutions LLC',
+                               'Chevron Products Company']
+Schneider Electric SE      <- ['SCHNEIDER ELECTRIC INDUSTRIES SAS', 'Schneider Electric SE',
+                               'Schneider Electric Solutions Ltd']
+Schneider Energy Inc       <- ['Schneider Energy Inc']
 ```
 
-`Schneider Electric` and `Schneider Energy` stayed apart, which is the whole
-point of normalizing before embedding.
+`Schneider Electric` and `Schneider Energy` stayed apart, which is the point of
+normalizing before embedding.
+
+## Identity is the raw name, not the normalized one
+
+The recorded names are the names **as they arrived**, matched
+case-insensitively. That is deliberate, and it is the one place where using
+the normalized form would be a correctness bug rather than an optimization.
+
+`Acme Energy Inc` and `Acme Solutions Ltd` both reduce to `acme`. Key identity
+on the reduced form and an exact lookup for one confidently returns the other —
+a wrong answer at full confidence, with nothing in the output to show why.
+Names carrying digits (`3M`, `123 Consulting`) collide the same way once
+enough is stripped.
+
+So the two jobs are kept apart:
+
+| | used for | keyed on |
+|---|---|---|
+| `recorded_names` | identity, exact recall | the raw name, case-insensitive |
+| `vectors` | clustering, fuzzy recall, the ingestion guard | the normalized form |
+
+Normalization earns its place in vector space, where stripping shared
+boilerplate is what makes the remaining distance meaningful. It has no business
+deciding identity.
+
+The same reasoning runs through the judge: it is given the **raw** names, legal
+forms and descriptors included, because that is the evidence it needs. And when
+several spellings merge only because normalization stripped what told them
+apart, that merge is still put to the judge rather than taken silently. It is
+why run 1 above makes 5 judge calls rather than 1 — normalization proposes,
+the judge decides.
 
 ## Guarding the write path
 
@@ -120,10 +152,11 @@ permanent. So the cluster bar sits at 0.62 and the recall bar at 0.93 —
 answering from memory has to be a stricter test than proposing a merge, and the
 definition refuses to construct if it isn't.
 
-**Recall is a ladder, cheapest rung first.** An exact match against a recorded
-name needs no vector at all, so a fully warm run never calls the embedder.
-Only misses get embedded and checked against entity centroids. Only what
-survives both gets clustered.
+**Recall is a ladder, cheapest rung first.** An exact, case-insensitive match
+against a recorded name needs no vector at all, so a fully warm run never calls
+the embedder. Only misses get embedded and checked against entity centroids —
+and a name that arrives by that fuzzy rung is then recorded, so the next run
+answers it on the cheap rung. Only what survives both gets clustered.
 
 **The judge selects, it never invents.** A canonical name must be one of the
 input names, enforced in the parser. That turns hallucination from a semantic
@@ -223,11 +256,10 @@ is documented rather than discovered.
 ## Why it is built this way
 
 [docs/design-notes.md](docs/design-notes.md) records each decision with the
-failure that motivated it and what it costs — including the four bugs the test
-suite found while this was being written: singletons never being remembered,
-dotted legal forms like `S.A.` never matching, an alias/vector desync that
-would have corrupted recall silently, and `CHEVRON U.S.A. INC.` being chosen as
-an entity label over `Chevron Products Company`.
+failure that motivated it and what it costs — including the bugs the test suite
+found while this was being written: singletons never being remembered, dotted
+legal forms like `S.A.` never matching, a name/vector desync that would have
+corrupted recall silently, and identity keyed on the lossy normalized form.
 
 ## Layout
 
@@ -244,5 +276,6 @@ src/entity_resolution/
   evaluation.py    weighted accuracy and the CI gate
 ```
 
-No third-party dependencies. `pip install -e ".[dev]" && pytest` — 53 tests,
-covering the loop, the ingestion guard, the repair ladder and the weighted gate.
+No third-party dependencies. `pip install -e ".[dev]" && pytest` — 59 tests,
+covering the loop, identity, the ingestion guard, the repair ladder and the
+weighted gate.

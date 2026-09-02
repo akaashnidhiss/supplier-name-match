@@ -44,7 +44,7 @@ def test_store_round_trips_through_disk(tmp_path):
     definition = supplier_definition()
     store = GoldenStore()
     vector = HashingEmbedder().embed(["acme"])[0]
-    store.promote("Acme Corp", "acme", vector, definition, confidence=0.9)
+    store.promote("Acme Corp", ["Acme Corp Ltd"], "acme", vector, definition, confidence=0.9)
 
     path = tmp_path / "store.json"
     store.save(path)
@@ -52,7 +52,8 @@ def test_store_round_trips_through_disk(tmp_path):
 
     record = reloaded.records_in(definition.scope)[0]
     assert record.canonical == "Acme Corp"
-    assert record.aliases == {"acme"}
+    assert record.recorded_names == {"Acme Corp Ltd"}
+    assert record.knows("acme corp ltd")  # case-insensitive
 
 
 def test_store_is_written_as_entity_name_to_recorded_names(tmp_path):
@@ -61,8 +62,8 @@ def test_store_is_written_as_entity_name_to_recorded_names(tmp_path):
 
     definition = supplier_definition()
     store = GoldenStore()
-    for alias in ("acme", "acme industrial"):
-        store.promote("Acme Corp", alias, HashingEmbedder().embed([alias])[0],
+    for raw in ("Acme Corp Ltd", "ACME INDUSTRIAL SUPPLY CO"):
+        store.promote("Acme Corp", [raw], "acme", HashingEmbedder().embed(["acme"])[0],
                       definition, confidence=0.9)
 
     path = tmp_path / "store.json"
@@ -70,7 +71,8 @@ def test_store_is_written_as_entity_name_to_recorded_names(tmp_path):
     entity = json.loads(path.read_text())["entities"][0]
 
     assert entity["entity_name"] == "Acme Corp"
-    assert entity["recorded_names"] == ["acme", "acme industrial"]
+    # Raw spellings as they arrived, not the reduced forms.
+    assert entity["recorded_names"] == ["ACME INDUSTRIAL SUPPLY CO", "Acme Corp Ltd"]
 
 
 def test_loading_an_unknown_schema_version_fails_loudly(tmp_path):
@@ -88,16 +90,17 @@ def test_a_missing_store_is_an_empty_store_not_an_error(tmp_path):
     assert len(GoldenStore.load(tmp_path / "absent.json")) == 0
 
 
-def test_review_reassigns_an_alias_away_from_the_wrong_entity():
+def test_review_reassigns_a_name_away_from_the_wrong_entity():
     definition = supplier_definition()
     store = GoldenStore()
-    vector = HashingEmbedder().embed(["chevron usa"])[0]
-    store.promote("Chevron Products", "chevron usa", vector, definition, confidence=0.8)
+    vector = HashingEmbedder().embed(["chevron"])[0]
+    store.promote("Chevron Products", ["CHEVRON U.S.A. INC."], "chevron", vector,
+                  definition, confidence=0.8)
 
-    store.apply_review("chevron usa", "Chevron Corporation", vector, definition)
+    store.apply_review("CHEVRON U.S.A. INC.", "Chevron Corporation", "chevron", vector, definition)
 
     old = [r for r in store.records_in(definition.scope) if r.canonical == "Chevron Products"][0]
     new = [r for r in store.records_in(definition.scope) if r.canonical == "Chevron Corporation"][0]
-    assert "chevron usa" not in old.aliases
-    assert "chevron usa" in new.aliases
+    assert not old.knows("CHEVRON U.S.A. INC.")
+    assert new.knows("chevron u.s.a. inc.")
     assert new.verified_by_human

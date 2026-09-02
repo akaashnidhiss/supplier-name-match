@@ -37,27 +37,41 @@ SCHEMA_VERSION = 2
 
 @dataclass
 class GoldenRecord:
-    """One canonical entity and every alias that has resolved to it.
+    """One entity and every input name that has resolved to it.
 
-    Aliases and their vectors are held in a single mapping rather than two
-    parallel collections. Keeping them together makes it structurally
-    impossible for a removal to detach the wrong vector -- a class of bug that
-    is invisible until recall starts returning subtly wrong neighbours.
+    Two separate things are kept, because they answer different questions.
+
+    ``recorded_names`` are the names as they arrived -- raw, unstripped,
+    matched case-insensitively. This is the identity index and the readable
+    content of the store. It must be raw: normalization is lossy, and "Acme
+    Energy Inc" and "Acme Solutions Ltd" both reduce to "acme". Keying identity
+    on the reduced form would let an exact lookup confidently return the wrong
+    entity, with nothing in the output to show why.
+
+    ``vectors`` are embeddings of the *normalized* forms, used only for the
+    fuzzy rung of recall and for the ingestion guard. Normalization earns its
+    place in vector space, where stripping shared boilerplate is what makes the
+    remaining distance meaningful. It has no business deciding identity.
     """
 
     canonical: str
     scope: str
-    alias_vectors: dict[str, Vector] = field(default_factory=dict)
+    recorded_names: set[str] = field(default_factory=set)
+    vectors: dict[str, Vector] = field(default_factory=dict)
     confidence: float = 0.0
     provenance: list[dict[str, Any]] = field(default_factory=list)
 
     @property
-    def aliases(self) -> set[str]:
-        return set(self.alias_vectors)
+    def index(self) -> set[str]:
+        """Case-insensitive lookup index over the recorded names."""
+        return {name.casefold() for name in self.recorded_names}
+
+    def knows(self, raw: str) -> bool:
+        return raw.casefold() in self.index
 
     @property
     def centroid(self) -> Vector:
-        return centroid([self.alias_vectors[key] for key in sorted(self.alias_vectors)])
+        return centroid([self.vectors[key] for key in sorted(self.vectors)])
 
     @property
     def verified_by_human(self) -> bool:
@@ -69,42 +83,51 @@ class GoldenRecord:
 
     def observe(
         self,
-        alias: str,
-        vector: Vector,
+        raw_names: list[str],
+        normalized: str,
+        vector: Vector | None,
         *,
         confidence: float,
         source: str,
         note: str = "",
     ) -> None:
-        """Record one more alias for this entity."""
-        if alias:
-            self.alias_vectors.setdefault(alias, vector)
+        """Record input names for this entity, plus the vector for their form."""
+        for raw in raw_names:
+            if raw and not self.knows(raw):
+                self.recorded_names.add(raw)
+        if normalized and vector is not None:
+            self.vectors.setdefault(normalized, vector)
+
         if source == "REVIEW":
             self.confidence = 1.0
         elif not self.verified_by_human:
             self.confidence = max(self.confidence, confidence)
-        self.provenance.append({"alias": alias, "source": source, "note": note})
+        self.provenance.append(
+            {"names": sorted(raw_names), "source": source, "note": note}
+        )
 
-    def forget(self, alias: str) -> bool:
-        """Detach an alias. Returns whether it was present."""
-        return self.alias_vectors.pop(alias, None) is not None
+    def forget(self, raw: str) -> bool:
+        """Detach one input name. Returns whether it was present."""
+        match = next((name for name in self.recorded_names if name.casefold() == raw.casefold()), None)
+        if match is None:
+            return False
+        self.recorded_names.discard(match)
+        return True
 
     def to_json(self) -> dict[str, Any]:
-        """Serialize as `entity name -> recorded names`.
+        """Serialize as `entity name -> the names that resolved to it`.
 
         That mapping is the store's whole point and the first thing anyone
         opening the file wants to see, so it leads. Vectors are kept alongside
-        for the fuzzy rung of recall, not as the primary record.
+        for the fuzzy rung, not as the primary record.
         """
         return {
             "entity_name": self.canonical,
             "scope": self.scope,
-            "recorded_names": sorted(self.alias_vectors),
+            "recorded_names": sorted(self.recorded_names),
             "confidence": self.confidence,
             "verified_by_human": self.verified_by_human,
-            "vectors": {
-                key: list(self.alias_vectors[key]) for key in sorted(self.alias_vectors)
-            },
+            "vectors": {key: list(self.vectors[key]) for key in sorted(self.vectors)},
             "provenance": self.provenance,
         }
 
@@ -113,7 +136,8 @@ class GoldenRecord:
         return cls(
             canonical=payload["entity_name"],
             scope=payload["scope"],
-            alias_vectors={
+            recorded_names=set(payload.get("recorded_names", [])),
+            vectors={
                 key: tuple(value) for key, value in (payload.get("vectors") or {}).items()
             },
             confidence=float(payload.get("confidence", 0.0)),
@@ -209,26 +233,30 @@ class GoldenStore:
 
     def recall(
         self,
-        normalized: str,
+        raw: str,
+        normalized: str | None,
         vector: Vector | None,
         definition: ResolutionDefinition,
     ) -> RecallHit | None:
         """Answer from memory, or return ``None`` to fall through.
 
-        Exact alias matches are tried first and never require a vector, so a
-        fully warm run can skip embedding entirely.
+        Two rungs, cheapest first. An exact match is on the raw name,
+        case-insensitively, and needs no vector -- so a fully warm run never
+        calls the embedder. Only misses are embedded and compared against
+        entity centroids, at a much tighter threshold, because a wrong recall
+        is a silent error no reviewer ever sees.
         """
         scope = definition.scope
         for record in self.records_in(scope):
-            if normalized in record.aliases:
+            if record.knows(raw):
                 return RecallHit(record.canonical, record.confidence, 1.0, exact=True)
 
-        if vector is None:
+        if vector is None or not normalized:
             return None
 
         best: RecallHit | None = None
         for record in self.records_in(scope):
-            if not record.alias_vectors:
+            if not record.vectors:
                 continue
             similarity = cosine(vector, record.centroid)
             if similarity < definition.recall_threshold:
@@ -274,7 +302,7 @@ class GoldenStore:
 
         best: Collision | None = None
         for record in self.records_in(scope):
-            if not record.alias_vectors:
+            if not record.vectors:
                 continue
             similarity = cosine(vector, record.centroid)
             if similarity < definition.collision_threshold:
@@ -284,7 +312,7 @@ class GoldenStore:
                     proposed=proposed_name,
                     existing=record.canonical,
                     similarity=similarity,
-                    existing_names=sorted(record.alias_vectors),
+                    existing_names=sorted(record.vectors),
                 )
         return best
 
@@ -292,9 +320,10 @@ class GoldenStore:
 
     def promote(
         self,
-        canonical: str,
-        alias: str,
-        vector: Vector,
+        entity_name: str,
+        raw_names: list[str],
+        normalized: str,
+        vector: Vector | None,
         definition: ResolutionDefinition,
         *,
         confidence: float,
@@ -304,45 +333,49 @@ class GoldenStore:
         """Write one verified decision back into memory.
 
         Called only for decisions at or above ``promotion_threshold``. Anything
-        less certain goes to the review queue instead -- promoting a shaky
-        merge would let one bad call propagate silently into every later run,
-        which is the failure mode this whole design exists to prevent.
+        less certain goes to the review file instead -- promoting a shaky merge
+        would let one bad call propagate silently into every later run, which is
+        the failure this design exists to prevent.
         """
-        key = (definition.scope, canonical)
+        key = (definition.scope, entity_name)
         record = self._records.get(key)
         if record is None:
-            record = GoldenRecord(canonical=canonical, scope=definition.scope)
+            record = GoldenRecord(canonical=entity_name, scope=definition.scope)
             self._records[key] = record
-        record.observe(alias, vector, confidence=confidence, source=source, note=note)
+        record.observe(
+            raw_names, normalized, vector, confidence=confidence, source=source, note=note
+        )
         return record
 
     def apply_review(
         self,
-        alias: str,
-        canonical: str,
-        vector: Vector,
+        raw: str,
+        entity_name: str,
+        normalized: str,
+        vector: Vector | None,
         definition: ResolutionDefinition,
         *,
         note: str = "reviewer correction",
     ) -> GoldenRecord:
-        """Apply a human correction.
+        """Apply a human decision.
 
-        Reviewer decisions outrank model output permanently: the alias is
-        detached from any record that wrongly claimed it, and the receiving
+        Reviewer decisions outrank model output permanently: the name is
+        detached from any entity that wrongly claimed it, and the receiving
         record is marked human-verified so later model output cannot move it.
         This is how manual effort compounds instead of evaporating at the end
         of a project.
         """
-        for (scope, existing_canonical), record in list(self._records.items()):
-            if scope != definition.scope or existing_canonical == canonical:
+        for (scope, existing), record in list(self._records.items()):
+            if scope != definition.scope or existing == entity_name:
                 continue
-            if record.forget(alias):
+            if record.forget(raw):
                 record.provenance.append(
-                    {"alias": alias, "source": "REVIEW", "note": "reassigned away"}
+                    {"names": [raw], "source": "REVIEW", "note": "reassigned away"}
                 )
         return self.promote(
-            canonical,
-            alias,
+            entity_name,
+            [raw],
+            normalized,
             vector,
             definition,
             confidence=1.0,

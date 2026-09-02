@@ -133,19 +133,21 @@ class Workflow:
                 continue
 
             self.store.apply_review(
-                alias,
+                item.raw,
                 item.canonical,
+                alias,
                 vector,
                 self.definition,
                 note=f"reviewed by {item.reviewer or 'unknown'}",
             )
-            if entity_norm and entity_norm != alias:
+            if item.canonical.casefold() != item.raw.casefold():
                 self.store.apply_review(
-                    entity_norm,
                     item.canonical,
+                    item.canonical,
+                    entity_norm,
                     canonical_vectors[entity_norm],
                     self.definition,
-                    note="entity name itself",
+                    note="the entity name is itself a known name",
                 )
             accepted += 1
         return IngestResult(accepted=accepted, collisions=collisions)
@@ -156,209 +158,193 @@ class Workflow:
         definition = self.definition
         normalized = normalize_all([m.raw for m in mentions], definition)
 
-        # Work on unique normalized names. Duplicate rows are the common case
-        # in spend data and there is no reason to pay for them twice.
-        unique: dict[str, list[Mention]] = {}
+        by_raw: dict[str, list[Mention]] = {}
         for mention in mentions:
-            unique.setdefault(normalized[mention.raw].text, []).append(mention)
+            by_raw.setdefault(mention.raw, []).append(mention)
 
         resolved: dict[str, tuple[str, float, Decision, str]] = {}
-        pending: list[str] = []
-
-        # Step 3a: free exact-alias recall, before any embedding at all.
-        for name in sorted(unique):
-            if not name:
-                continue
-            hit = self.store.recall(name, None, definition)
-            if hit is not None:
-                resolved[name] = (hit.canonical, hit.confidence, Decision.GOLDEN_EXACT, "known alias")
-            else:
-                pending.append(name)
-
-        # Step 4a: embed only what exact recall missed.
-        vectors = dict(zip(pending, self._embedder.embed(pending))) if pending else {}
-
-        # Step 3b: vector recall against golden centroids.
-        still_pending: dict[str, tuple[float, ...]] = {}
-        for name in pending:
-            hit = self.store.recall(name, vectors[name], definition)
-            if hit is not None:
-                resolved[name] = (
-                    hit.canonical,
-                    hit.confidence,
-                    Decision.GOLDEN_VECTOR,
-                    f"matched golden centroid at {hit.similarity:.3f}",
-                )
-            else:
-                still_pending[name] = vectors[name]
-
-        # Steps 4b and 5: cluster the remainder, judge only real clusters.
         review: list[ReviewItem] = []
         cluster_of: dict[str, int] = {}
         promoted = 0
 
+        # Rung 1: exact recall on the raw name, case-insensitively. No vector
+        # is needed, so a fully warm run never reaches the embedder.
+        pending: list[str] = []
+        for raw in sorted(by_raw):
+            hit = self.store.recall(raw, None, None, definition)
+            if hit is not None:
+                resolved[raw] = (hit.canonical, hit.confidence, Decision.GOLDEN_EXACT, "known name")
+            else:
+                pending.append(raw)
+
+        # Group what is left by normalized form. Normalization is for vector
+        # space only: it decides what gets embedded together, never identity.
+        forms: dict[str, list[str]] = {}
+        for raw in pending:
+            text = normalized[raw].text
+            if not text:
+                resolved[raw] = (raw, 0.0, Decision.ABSTAINED, "name normalized to nothing")
+                review.append(
+                    ReviewItem(
+                        mention_id=by_raw[raw][0].mention_id,
+                        raw=raw,
+                        normalized="",
+                        reason="nothing left after normalization",
+                    )
+                )
+                continue
+            forms.setdefault(text, []).append(raw)
+
+        ordered_forms = sorted(forms)
+        vectors = (
+            dict(zip(ordered_forms, self._embedder.embed(ordered_forms)))
+            if ordered_forms
+            else {}
+        )
+
+        # Rung 2: vector recall against entity centroids.
+        unmatched: dict[str, tuple[float, ...]] = {}
+        for form in ordered_forms:
+            hit = self.store.recall(forms[form][0], form, vectors[form], definition)
+            if hit is None:
+                unmatched[form] = vectors[form]
+                continue
+            for raw in forms[form]:
+                resolved[raw] = (
+                    hit.canonical,
+                    hit.confidence,
+                    Decision.GOLDEN_VECTOR,
+                    f"matched entity centroid at {hit.similarity:.3f}",
+                )
+            # Record the raw spellings that got here by similarity, so the same
+            # names are answered by the cheaper exact rung next time.
+            self.store.promote(
+                hit.canonical, forms[form], form, vectors[form], definition,
+                confidence=hit.confidence, source="VECTOR_RECALL",
+                note=f"recalled at {hit.similarity:.3f}",
+            )
+            promoted += 1
+
+        # Cluster the remainder on normalized forms, then adjudicate the raw
+        # names behind them. The judge sees the full name -- legal form,
+        # descriptors and all -- because that is the evidence it needs.
         clusters = build_clusters(
-            still_pending,
+            unmatched,
             threshold=definition.cluster_threshold,
             max_members=definition.max_cluster_members,
         )
         for group in clusters:
-            for member in group.members:
-                cluster_of[member] = group.cluster_id
+            raws = sorted({raw for form in group.members for raw in forms[form]})
+            for raw in raws:
+                cluster_of[raw] = group.cluster_id
 
-            if group.is_singleton:
-                # Nothing to merge with, so the name is its own canonical. That
-                # is still a decision worth remembering: most names in real data
-                # are singletons, and without promoting them every later run
-                # re-embeds the entire corpus to reach the same answer.
-                name = group.members[0]
-                display = self._display(name, unique, normalized)
-                resolved[name] = (
-                    display,
-                    1.0,
-                    Decision.SINGLETON,
+            if len(raws) == 1:
+                raw = raws[0]
+                resolved[raw] = (
+                    raw, 1.0, Decision.SINGLETON,
                     "no similar name in this batch or in memory",
                 )
                 self.store.promote(
-                    display,
-                    name,
-                    still_pending[name],
-                    definition,
-                    confidence=1.0,
-                    source="SINGLETON",
+                    raw, [raw], normalized[raw].text, unmatched[normalized[raw].text],
+                    definition, confidence=1.0, source="SINGLETON",
                     note="stood alone; no candidate to merge with",
                 )
                 promoted += 1
                 continue
 
-            verdict = self._judge.adjudicate(group.members)
-            for assignment in verdict.assignments:
-                display = self._display(assignment.canonical, unique, normalized)
-                if assignment.confidence >= definition.promotion_threshold:
-                    resolved[assignment.member] = (
-                        display,
-                        assignment.confidence,
-                        Decision.JUDGE,
-                        assignment.rationale,
-                    )
-                    self.store.promote(
-                        display,
-                        assignment.member,
-                        still_pending[assignment.member],
-                        definition,
-                        confidence=assignment.confidence,
-                        note=assignment.rationale,
-                    )
-                    promoted += 1
-                else:
-                    # Below the bar. Answer it for this run, but do not let it
-                    # into memory where it would bias every later run.
-                    resolved[assignment.member] = (
-                        display,
-                        assignment.confidence,
-                        Decision.ABSTAINED,
-                        f"below promotion threshold ({assignment.confidence:.2f})",
-                    )
-                    review.append(
-                        ReviewItem(
-                            mention_id=unique[assignment.member][0].mention_id,
-                            raw=unique[assignment.member][0].raw,
-                            normalized=assignment.member,
-                            reason=f"low confidence ({assignment.confidence:.2f})",
-                            candidates=list(group.members),
-                        )
-                    )
-            for member in verdict.abstained:
-                resolved[member] = (
-                    self._display(member, unique, normalized),
-                    0.0,
-                    Decision.ABSTAINED,
-                    "judge declined to assign",
+            # Several distinct spellings, including any that merged purely
+            # because normalization stripped what told them apart. That merge
+            # is a proposal, not a decision, so it is adjudicated like any
+            # other -- otherwise "Acme Energy Inc" and "Acme Solutions Ltd"
+            # would silently become one entity.
+            size = definition.max_cluster_members
+            for start in range(0, len(raws), size):
+                chunk = raws[start : start + size]
+                promoted += self._adjudicate(
+                    chunk, normalized, unmatched, by_raw, resolved, review, group.cluster_id
+                )
+
+        return self._assemble(mentions, normalized, by_raw, resolved, cluster_of, review, promoted)
+
+    def _adjudicate(
+        self, chunk, normalized, unmatched, by_raw, resolved, review, cluster_id
+    ) -> int:
+        definition = self.definition
+        verdict = self._judge.adjudicate(chunk)
+        promoted = 0
+
+        for assignment in verdict.assignments:
+            form = normalized[assignment.member].text
+            if assignment.confidence >= definition.promotion_threshold:
+                resolved[assignment.member] = (
+                    assignment.canonical, assignment.confidence,
+                    Decision.JUDGE, assignment.rationale,
+                )
+                self.store.promote(
+                    assignment.canonical, [assignment.member], form, unmatched.get(form),
+                    definition, confidence=assignment.confidence, note=assignment.rationale,
+                )
+                promoted += 1
+            else:
+                # Answer it for this run, but keep it out of memory where it
+                # would bias every later run.
+                resolved[assignment.member] = (
+                    assignment.canonical, assignment.confidence, Decision.ABSTAINED,
+                    f"below promotion threshold ({assignment.confidence:.2f})",
                 )
                 review.append(
                     ReviewItem(
-                        mention_id=unique[member][0].mention_id,
-                        raw=unique[member][0].raw,
-                        normalized=member,
-                        reason="judge declined to assign",
-                        candidates=list(group.members),
+                        mention_id=by_raw[assignment.member][0].mention_id,
+                        raw=assignment.member,
+                        normalized=form,
+                        reason=f"low confidence ({assignment.confidence:.2f})",
+                        candidates=list(chunk),
                     )
                 )
 
-        return self._assemble(mentions, normalized, unique, resolved, cluster_of, review, promoted)
+        for member in verdict.abstained:
+            resolved[member] = (member, 0.0, Decision.ABSTAINED, "judge declined to assign")
+            review.append(
+                ReviewItem(
+                    mention_id=by_raw[member][0].mention_id,
+                    raw=member,
+                    normalized=normalized[member].text,
+                    reason="judge declined to assign",
+                    candidates=list(chunk),
+                )
+            )
+        return promoted
 
     # ----------------------------------------------------------- internals
 
-    @staticmethod
-    def _display(
-        normalized_name: str,
-        unique: dict[str, list[Mention]],
-        normalized: dict[str, "Normalized"],
-    ) -> str:
-        """Choose the readable name that represents an entity.
-
-        Several raw spellings collapse to one normalized name, and one of them
-        has to be the label a consultant sees. Picking the shortest is wrong --
-        it reliably selects things like "CHEVRON U.S.A. INC." over "Chevron
-        Products Company". So the preference order is:
-
-        1. the most frequent spelling, which is the house spelling;
-        2. not SHOUTED, since all-caps is an artifact of the source system;
-        3. the fewest stripped noise tokens, which is the least cluttered name;
-        4. shortest, then lexical, so the choice is stable across runs.
-        """
-        mentions = unique.get(normalized_name)
-        if not mentions:
-            return normalized_name
-
-        counts: dict[str, int] = {}
-        for mention in mentions:
-            counts[mention.raw] = counts.get(mention.raw, 0) + 1
-
-        def rank(raw: str) -> tuple:
-            letters = [character for character in raw if character.isalpha()]
-            shouted = bool(letters) and all(character.isupper() for character in letters)
-            noise = len(normalized[raw].dropped) if raw in normalized else 0
-            return (-counts[raw], shouted, noise, len(raw), raw)
-
-        return min(sorted(counts), key=rank)
-
     def _assemble(
-        self,
-        mentions: list[Mention],
-        normalized,
-        unique,
-        resolved,
-        cluster_of,
-        review: list[ReviewItem],
-        promoted: int,
+        self, mentions, normalized, by_raw, resolved, cluster_of, review, promoted
     ) -> WorkflowResult:
         resolutions: list[Resolution] = []
         counts: dict[str, int] = {}
 
         for mention in mentions:
-            name = normalized[mention.raw].text
-            canonical, confidence, decision, rationale = resolved.get(
-                name, (mention.raw, 0.0, Decision.ABSTAINED, "name normalized to nothing")
+            entity, confidence, decision, rationale = resolved.get(
+                mention.raw, (mention.raw, 0.0, Decision.ABSTAINED, "not resolved")
             )
             counts[decision.value] = counts.get(decision.value, 0) + 1
             resolutions.append(
                 Resolution(
                     mention_id=mention.mention_id,
                     raw=mention.raw,
-                    normalized=name,
-                    canonical=canonical,
+                    normalized=normalized[mention.raw].text,
+                    canonical=entity,
                     confidence=confidence,
                     decision=decision,
                     rationale=rationale,
-                    cluster_id=cluster_of.get(name),
+                    cluster_id=cluster_of.get(mention.raw),
                     evidence={"dropped_tokens": list(normalized[mention.raw].dropped)},
                 )
             )
 
         report = RunReport(
             mentions=len(mentions),
-            unique_normalized=len(unique),
+            unique_normalized=len({normalized[m.raw].text for m in mentions}),
             embeddings_computed=self._embedder.calls,
             judge_calls=self._judge.calls,
             decisions=counts,

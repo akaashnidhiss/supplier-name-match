@@ -184,7 +184,28 @@ impossible rather than merely tested for.
 
 ---
 
-## 13. Pick the entity label, don't default to the shortest *(found by a test)*
+## 13. Identity is the raw name; normalization is for vector space only
+
+**Failure.** The first version keyed recorded names on the normalized form.
+`Acme Energy Inc` and `Acme Solutions Ltd` both reduce to `acme`, so an exact
+lookup for one returned the other at confidence 1.0 — a wrong answer, silently,
+on the cheapest and most-travelled path in the system. Names carrying digits
+collide the same way once enough is stripped.
+
+**Decision.** Recorded names are the raw inputs, matched case-insensitively.
+Vectors stay keyed on the normalized form, because that is where stripping
+shared boilerplate does useful work. The judge is given raw names too, since
+legal forms and descriptors are evidence it needs.
+
+**Consequence.** Several spellings can now merge purely because normalization
+stripped what distinguished them. That merge is a proposal, so it goes to the
+judge like any other rather than being taken silently. Cold runs cost more
+judge calls; the golden store amortizes it, and the alternative is silent
+mis-merges.
+
+---
+
+## 14. Pick the entity label, don't default to the shortest *(found by a test)*
 
 **Failure.** Several spellings collapse to one normalized name and one has to
 be the label. Choosing the shortest selected `CHEVRON U.S.A. INC.` over
