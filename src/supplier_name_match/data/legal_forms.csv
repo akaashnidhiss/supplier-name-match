@@ -43,8 +43,8 @@ ug,DE,Unternehmergesellschaft
 ug haftungsbeschrankt,DE,Unternehmergesellschaft (haftungsbeschraenkt)
 gbr,DE,Gesellschaft buergerlichen Rechts
 ev,DE,Eingetragener Verein
-se,DE FR NL,Societas Europaea
-as,NO DK,Aksjeselskap
+se,DE FR NL CZ,Societas Europaea
+as,NO DK CZ SK EE,Aksjeselskap (NO DK); akciova spolecnost (CZ SK)
 asa,NO,Allmennaksjeselskap
 ans,NO,Ansvarlig selskap
 da,NO,Selskap med delt ansvar
@@ -69,3 +69,23 @@ pty ltd,AU ZA,Proprietary limited company
 sdn bhd,MY,Sendirian berhad
 ltda,BR CO,Sociedade limitada
 sa de cv,MX,Sociedad anonima de capital variable
+sro,CZ SK,Spolecnost s rucenim omezenym
+spol sro,CZ SK,Spolecnost s rucenim omezenym
+vos,CZ SK,Verejna obchodni spolecnost
+spzoo,PL,Spolka z ograniczona odpowiedzialnoscia
+sp zoo,PL,Spolka z ograniczona odpowiedzialnoscia
+kft,HU,Korlatolt felelossegu tarsasag
+zrt,HU,Zartkoruen mukodo reszvenytarsasag
+nyrt,HU,Nyilvanosan mukodo reszvenytarsasag
+lda,PT,Sociedade por quotas
+ae,GR,Anonymi etaireia
+ike,GR,Idiotiki kefalaiouchiki etaireia
+doo,HR RS SI BA,Drustvo s ogranicenom odgovornoscu
+dd,HR SI,Dionicko drustvo
+oao,RU,Otkrytoe aktsionernoe obshchestvo
+ooo,RU,Obshchestvo s ogranichennoy otvetstvennostyu
+pjsc,RU UA AE,Public joint-stock company
+jsc,RU KZ UA,Joint-stock company
+sia,LV,Sabiedriba ar ierobezotu atbildibu
+uab,LT,Uzdaroji akcine bendrove
+ou,EE,Osauhing

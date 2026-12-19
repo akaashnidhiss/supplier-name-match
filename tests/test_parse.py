@@ -56,3 +56,22 @@ def test_non_country_parentheses_are_kept():
 def test_table_has_mvp_countries():
     countries = {c for f in legal_forms().values() for c in f.countries}
     assert {"GB", "US", "FR", "DE", "NO", "IN"} <= countries
+
+
+@pytest.mark.parametrize(
+    "raw, form, country",
+    [
+        ("KAPA ZLÍN, spol. s r.o.", "spol sro", None),
+        ("Energo IPT s.r.o.", "sro", None),
+        ("Acme Sp. z o.o.", "sp zoo", "PL"),
+        ("Acme Kft.", "kft", "HU"),
+    ],
+)
+def test_central_european_forms(raw, form, country):
+    p = parse_company_name(raw)
+    assert p.legal_form.form == form
+    assert p.country == country
+
+
+def test_acronym_uses_descriptor_words_too():
+    assert parse_company_name("International Business Machines Corporation").acronym == "ibm"

@@ -33,6 +33,22 @@ Legal forms are in [`legal_forms.csv`](src/supplier_name_match/data/legal_forms.
 one row per form. It covers the UK, US, France, Germany, Norway and India in
 full, and common forms in 27 more countries. To add a country, add rows.
 
+## Blocking loses matches before any model runs
+
+Blocking picks which pairs a matcher compares. On 79,907 company names from
+Wikidata, labelled by LEI, blocking on the first word keeps 90% of true pairs.
+It keeps only 39% of the hard pairs, where the core names differ.
+
+| Method | Recall, all pairs | Recall, hard pairs | Candidate pairs |
+|---|---:|---:|---:|
+| First word of the name | 90.0% | 39.3% | 511,775 |
+| Shared core word | 92.3% | 58.1% | 933,157 |
+| Rare 3-grams, top 10 | 91.2% | 63.5% | 646,432 |
+| MinHash LSH | 93.6% | 61.2% | 6,137,523 |
+| **Combined** | **95.0%** | **70.3%** | 1,847,691 |
+
+The method, the data and how to reproduce it are in [docs/benchmark.md](docs/benchmark.md).
+
 ## Match a list of names
 
 ```

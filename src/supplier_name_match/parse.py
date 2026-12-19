@@ -59,6 +59,13 @@ COUNTRY_WORDS: dict[str, str] = {
     "br": "BR", "brazil": "BR", "brasil": "BR",
     "mx": "MX", "mexico": "MX",
     "za": "ZA", "south africa": "ZA",
+    "cz": "CZ", "czechia": "CZ", "czech republic": "CZ",
+    "sk": "SK", "slovakia": "SK",
+    "pl": "PL", "poland": "PL", "polska": "PL",
+    "hu": "HU", "hungary": "HU",
+    "gr": "GR", "greece": "GR",
+    "pt": "PT", "portugal": "PT",
+    "ro": "RO", "romania": "RO",
 }
 
 # Two-letter codes are also words ("in", "no", "at", "be", "it"). Outside
@@ -88,6 +95,13 @@ class ParsedName:
     country: str | None
     countries: tuple[str, ...]
     descriptors: tuple[str, ...]
+    words: tuple[str, ...] = ()
+    """Every word left after the legal form and country are removed, in order."""
+
+    @property
+    def acronym(self) -> str:
+        """Initials of ``words``: "International Business Machines" -> "ibm"."""
+        return "".join(w[0] for w in self.words) if len(self.words) >= 2 else ""
 
     def as_dict(self) -> dict:
         return {
@@ -222,4 +236,5 @@ def parse_company_name(raw: str) -> ParsedName:
         country=country,
         countries=countries,
         descriptors=descriptors,
+        words=tuple(tokens),
     )
