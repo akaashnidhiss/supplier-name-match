@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from entity_resolution import JudgeResponse, ResolutionDefinition, SchemaError, parse_verdict
-from entity_resolution.judge import Judge
+from supplier_name_match import JudgeResponse, ResolutionDefinition, SchemaError, parse_verdict
+from supplier_name_match.judge import Judge
 from tests.fakes import FakeJudge, ScriptedJudge
 
 MEMBERS = ["acme", "acme corp"]

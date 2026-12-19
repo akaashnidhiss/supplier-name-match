@@ -1,5 +1,5 @@
-from entity_resolution import Depth, ResolutionDefinition, normalize
-from entity_resolution.definitions.supplier import supplier_definition
+from supplier_name_match import Depth, ResolutionDefinition, normalize
+from supplier_name_match.definitions.supplier import supplier_definition
 
 
 def make(**kwargs) -> ResolutionDefinition:

@@ -1,0 +1,71 @@
+form,countries,name
+ltd,GB IE IN HK NZ,Private limited company
+limited,GB IE IN HK NZ,Private limited company
+plc,GB IE,Public limited company
+public limited company,GB IE,Public limited company
+llp,GB US IN,Limited liability partnership
+limited liability partnership,GB US IN,Limited liability partnership
+lp,GB US,Limited partnership
+cic,GB,Community interest company
+inc,US CA,Corporation
+incorporated,US CA,Corporation
+corp,US CA,Corporation
+corporation,US CA,Corporation
+llc,US,Limited liability company
+limited liability company,US,Limited liability company
+pllc,US,Professional limited liability company
+pc,US,Professional corporation
+co,,Company
+company,,Company
+co ltd,JP KR CN TH,Company limited
+company limited,JP KR CN TH,Company limited
+sa,FR BE CH ES LU,Societe anonyme
+societe anonyme,FR BE CH LU,Societe anonyme
+sas,FR,Societe par actions simplifiee
+sasu,FR,Societe par actions simplifiee unipersonnelle
+societe par actions simplifiee,FR,Societe par actions simplifiee
+sarl,FR LU CH,Societe a responsabilite limitee
+eurl,FR,Entreprise unipersonnelle a responsabilite limitee
+snc,FR,Societe en nom collectif
+sca,FR,Societe en commandite par actions
+sci,FR,Societe civile immobiliere
+gmbh,DE AT CH,Gesellschaft mit beschraenkter Haftung
+mbh,DE AT,Gesellschaft mit beschraenkter Haftung
+gmbh co kg,DE AT,GmbH und Compagnie Kommanditgesellschaft
+gmbh co kgaa,DE,GmbH und Compagnie Kommanditgesellschaft auf Aktien
+ag,DE AT CH,Aktiengesellschaft
+aktiengesellschaft,DE AT CH,Aktiengesellschaft
+kg,DE AT,Kommanditgesellschaft
+kgaa,DE,Kommanditgesellschaft auf Aktien
+ag co kg,DE,AG und Compagnie Kommanditgesellschaft
+ohg,DE,Offene Handelsgesellschaft
+ug,DE,Unternehmergesellschaft
+ug haftungsbeschrankt,DE,Unternehmergesellschaft (haftungsbeschraenkt)
+gbr,DE,Gesellschaft buergerlichen Rechts
+ev,DE,Eingetragener Verein
+se,DE FR NL,Societas Europaea
+as,NO DK,Aksjeselskap
+asa,NO,Allmennaksjeselskap
+ans,NO,Ansvarlig selskap
+da,NO,Selskap med delt ansvar
+nuf,NO,Norskregistrert utenlandsk foretak
+ks,NO,Kommandittselskap
+pvt ltd,IN PK,Private limited company
+private limited,IN,Private limited company
+opc pvt ltd,IN,One person company
+opc private limited,IN,One person company
+bv,NL BE,Besloten vennootschap
+nv,NL BE,Naamloze vennootschap
+spa,IT,Societa per azioni
+srl,IT RO,Societa a responsabilita limitata
+sl,ES,Sociedad limitada
+ab,SE,Aktiebolag
+oy,FI,Osakeyhtio
+oyj,FI,Julkinen osakeyhtio
+aps,DK,Anpartsselskab
+kk,JP,Kabushiki kaisha
+pte ltd,SG,Private limited company
+pty ltd,AU ZA,Proprietary limited company
+sdn bhd,MY,Sendirian berhad
+ltda,BR CO,Sociedade limitada
+sa de cv,MX,Sociedad anonima de capital variable

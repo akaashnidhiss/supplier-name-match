@@ -1,4 +1,4 @@
-from entity_resolution import Decision, Mention, Resolution, score
+from supplier_name_match import Decision, Mention, Resolution, score
 
 
 def resolution(mention_id, raw, canonical, decision=Decision.JUDGE):

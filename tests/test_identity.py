@@ -7,8 +7,8 @@ identity: several genuinely different companies reduce to the same string.
 
 from __future__ import annotations
 
-from entity_resolution import GoldenStore, HashingEmbedder, Mention, Workflow, normalize
-from entity_resolution.definitions.supplier import supplier_definition
+from supplier_name_match import GoldenStore, HashingEmbedder, Mention, Workflow, normalize
+from supplier_name_match.definitions.supplier import supplier_definition
 from tests.fakes import FakeJudge
 
 

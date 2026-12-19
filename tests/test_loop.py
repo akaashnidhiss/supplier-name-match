@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import csv
 
-from entity_resolution import Decision, GoldenStore, Mention, Workflow, load_answered, run_once
-from entity_resolution.corrections import sync_queue
-from entity_resolution.definitions.supplier import supplier_definition
+from supplier_name_match import Decision, GoldenStore, Mention, Workflow, load_answered, run_once
+from supplier_name_match.corrections import sync_queue
+from supplier_name_match.definitions.supplier import supplier_definition
 from tests.fakes import FakeJudge
 
 RAW = [
@@ -114,7 +114,7 @@ def test_a_human_answer_is_not_overwritten_by_the_model(tmp_path):
     store = GoldenStore()
     workflow = Workflow(definition=definition, judge_provider=FakeJudge(definition), store=store)
 
-    from entity_resolution.corrections import Answer
+    from supplier_name_match.corrections import Answer
 
     workflow.apply_answers([Answer(raw="Acme Corp", canonical="Acme Group", reviewer="sme")])
     workflow.run(mentions(["Acme Corp", "Acme Corporation"]))

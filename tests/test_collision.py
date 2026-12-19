@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from entity_resolution import GoldenStore, HashingEmbedder, Mention, Workflow
-from entity_resolution.corrections import Answer
-from entity_resolution.definitions.supplier import supplier_definition
+from supplier_name_match import GoldenStore, HashingEmbedder, Mention, Workflow
+from supplier_name_match.corrections import Answer
+from supplier_name_match.definitions.supplier import supplier_definition
 from tests.fakes import FakeJudge
 
 

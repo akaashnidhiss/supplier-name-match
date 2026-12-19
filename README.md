@@ -1,12 +1,39 @@
-# Entity Resolution Workflow
+# supplier-name-match
 
-Messy entity names in, one canonical entity out — and the system gets cheaper
-every time it runs, because it remembers what people told it.
+This tool finds supplier names that are the same company. It parses each name
+into its parts, groups likely matches, and asks an LLM to decide only the
+unclear groups. The LLM must pick one of the input names. It cannot invent one.
 
-This is the resolution logic behind supplier normalization in a spend
-analytics platform, extracted as a reference implementation. It is a library
-and a CLI, not a deployment: the same steps run as separate workers behind a
-queue in production. See [Where this sits](#where-this-sits-in-a-real-system).
+It also remembers what a person decided, so the next run costs less.
+
+## Parse a company name
+
+```bash
+pip install -e .
+supplier-name-match parse "ACME Holdings (UK) Ltd." "Bosch GmbH & Co. KG"
+```
+
+```json
+{"raw": "ACME Holdings (UK) Ltd.", "core": "acme", "legal_form": "ltd", "legal_form_name": "Private limited company", "country": "GB", "countries": ["GB"], "descriptors": ["holdings"]}
+{"raw": "Bosch GmbH & Co. KG", "core": "bosch", "legal_form": "gmbh co kg", "legal_form_name": "GmbH und Compagnie Kommanditgesellschaft", "country": null, "countries": ["DE", "AT"], "descriptors": []}
+```
+
+From Python:
+
+```python
+from supplier_name_match import parse_company_name
+
+p = parse_company_name("Tata Consultancy Services Pvt. Ltd.")
+p.core          # 'tata consultancy'
+p.legal_form    # LegalForm(form='pvt ltd', countries=('IN', 'PK'), name='Private limited company')
+p.descriptors   # ('services',)
+```
+
+Legal forms are in [`legal_forms.csv`](src/supplier_name_match/data/legal_forms.csv),
+one row per form. It covers the UK, US, France, Germany, Norway and India in
+full, and common forms in 27 more countries. To add a country, add rows.
+
+## Match a list of names
 
 ```
                         ┌──────────────────────────────┐
@@ -67,8 +94,8 @@ Run the demo twice and watch the second run cost nothing:
 
 ```bash
 pip install -e .
-entity-resolution resolve --input examples/suppliers.csv --workspace .workspace
-entity-resolution resolve --input examples/suppliers.csv --workspace .workspace
+supplier-name-match resolve --input examples/suppliers.csv --workspace .workspace
+supplier-name-match resolve --input examples/suppliers.csv --workspace .workspace
 ```
 
 | | run 1 | run 2 |
@@ -208,7 +235,7 @@ So every mention carries a business weight, and the CI gate runs on the
 weighted number:
 
 ```bash
-entity-resolution evaluate --input examples/suppliers.csv \
+supplier-name-match evaluate --input examples/suppliers.csv \
   --truth examples/truth.csv --min-weighted-accuracy 0.95
 ```
 
@@ -284,9 +311,10 @@ corrupted recall silently, and identity keyed on the lossy normalized form.
 ## Layout
 
 ```
-src/entity_resolution/
+src/supplier_name_match/
   model.py         mentions, resolutions, run report
   definition.py    the injected domain contract: noise, depth, thresholds
+  parse.py         company name -> core, legal form, country, descriptors
   normalize.py     deterministic cleaning
   embedding.py     provider port + offline hashing embedder
   cluster.py       single-linkage grouping over the similarity graph
@@ -296,6 +324,6 @@ src/entity_resolution/
   evaluation.py    weighted accuracy and the CI gate
 ```
 
-One dependency, `pydantic`. `pip install -e ".[dev]" && pytest` — 64 tests,
-covering the loop, identity, the ingestion guard, the repair ladder and the
+One dependency, `pydantic`. `pip install -e ".[dev]" && pytest` — 83 tests,
+covering the parser, the loop, identity, the ingestion guard, the repair ladder and the
 weighted gate.

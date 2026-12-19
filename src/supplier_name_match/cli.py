@@ -136,8 +136,17 @@ def evaluate_command(args: argparse.Namespace) -> int:
     return 0 if passed else 1
 
 
+def parse_command(args: argparse.Namespace) -> int:
+    from .parse import parse_company_name
+
+    names = args.names or [line.strip() for line in sys.stdin if line.strip()]
+    for name in names:
+        print(json.dumps(parse_company_name(name).as_dict(), ensure_ascii=False))
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
-    root = argparse.ArgumentParser(prog="entity-resolution", description=__doc__)
+    root = argparse.ArgumentParser(prog="supplier-name-match", description=__doc__)
     sub = root.add_subparsers(dest="command", required=True)
 
     def shared(target: argparse.ArgumentParser) -> None:
@@ -150,6 +159,10 @@ def parser() -> argparse.ArgumentParser:
             "--judge", default="fake", choices=["openai", "fake"],
             help="'openai' calls a real model; 'fake' is the deterministic test double",
         )
+
+    parse = sub.add_parser("parse", help="split company names into core, legal form and country")
+    parse.add_argument("names", nargs="*", help="names to parse; reads stdin if none")
+    parse.set_defaults(func=parse_command)
 
     run = sub.add_parser("resolve", help="resolve a CSV of entity mentions")
     shared(run)

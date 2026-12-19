@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import json
 
-from entity_resolution.definition import ResolutionDefinition
-from entity_resolution.normalize import normalize
+from supplier_name_match.definition import ResolutionDefinition
+from supplier_name_match.normalize import normalize
 
 
 def jaccard(left: set[str], right: set[str]) -> float:

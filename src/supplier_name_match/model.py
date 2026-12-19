@@ -41,7 +41,7 @@ class Mention:
 
     ``weight`` carries the business magnitude behind the mention (spend,
     contract value, transaction count). It never influences resolution, only
-    evaluation -- see :mod:`entity_resolution.evaluation` for why an unweighted
+    evaluation -- see :mod:`supplier_name_match.evaluation` for why an unweighted
     accuracy number is misleading when errors have unequal cost.
     """
 

@@ -1,6 +1,6 @@
 import pytest
 
-from entity_resolution import Depth, ResolutionDefinition
+from supplier_name_match import Depth, ResolutionDefinition
 
 
 def test_recall_bar_must_be_at_least_the_cluster_bar():

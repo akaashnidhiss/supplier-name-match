@@ -1,6 +1,6 @@
-from entity_resolution import GoldenStore, HashingEmbedder, cluster
-from entity_resolution.corrections import Answer
-from entity_resolution.definitions.supplier import supplier_definition
+from supplier_name_match import GoldenStore, HashingEmbedder, cluster
+from supplier_name_match.corrections import Answer
+from supplier_name_match.definitions.supplier import supplier_definition
 
 
 def vectors(names):
@@ -14,7 +14,7 @@ def test_embeddings_are_stable_across_calls_and_processes():
 
 
 def test_identical_names_are_maximally_similar():
-    from entity_resolution import cosine
+    from supplier_name_match import cosine
 
     left, right = HashingEmbedder().embed(["acme corp", "acme corp"])
     assert cosine(left, right) == 1.0
