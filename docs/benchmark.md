@@ -65,3 +65,42 @@ Results are written to `bench/results/blocking.csv`.
 - The data is mostly Czech companies, and most pairs are easy. See the source notes.
 - Recall is measured on name pairs inside this set. A real supplier master has typing errors and cut-off names that Wikidata does not have.
 - No rival library is in this table yet. Splink, Dedupe and string_grouper come next.
+
+# Benchmark: whole matchers
+
+Every method gets the same test names and returns one group per company.
+
+## Set-up
+
+- **Test set:** 10,000 companies (15,491 names, 5,667 true pairs, 935 hard pairs).
+- **Training set:** 3,000 other companies (4,621 names). No test company is in it.
+- **Thresholds:** every method picks its match threshold on the training set, by pairwise F1.
+- **Splink** is trained without labels (EM) on the training set. The saved model is then applied to the test set. It uses the parsed columns (core name with term-frequency adjustment, country, legal form) and blocks on first word or the first 4 letters.
+- **Dedupe** gets the same parsed columns and 400 match and 400 non-match pairs from the training set. The non-matches are look-alike names, as active learning would show a person.
+- **Ours** uses combined blocking, a gradient-boosted classifier on parser and string features, and then clustering.
+
+## Results
+
+| Method | Precision | Recall | F1 | Recall, hard pairs | B-cubed F1 | Seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| Ours, average-link clustering | 93.2% | 87.2% | **90.1%** | **25.4%** | **97.4%** | 16 |
+| Ours, connected components | 84.2% | 86.6% | 85.4% | 21.6% | 96.9% | 14 |
+| Splink | 77.0% | 85.5% | 81.0% | 12.0% | 95.9% | 5 |
+| Dedupe | 64.5% | 84.5% | 73.2% | 23.1% | 95.0% | 94 |
+
+## What the numbers say
+
+1. **Clustering matters.** The same pair scores give 85.4% F1 with connected components and 90.1% with average link. Connected components chains A~B~C into one group; average link refuses a merge unless the groups agree on average.
+2. **Splink is the fastest** and needs no labels. It loses most on hard pairs, because it blocks on the first word.
+3. **Dedupe needs more labels than we gave it.** With 800 labelled pairs, its precision is 64.5%. More labels would likely help; its interactive labelling is built for that.
+4. **No method finds more than a quarter of the hard pairs.** Strings cannot find translations and renames. Embeddings and an LLM step are next.
+
+## Reproduce
+
+```bash
+pip install -e ".[bench]"
+python bench/matching.py --methods ours_strings ours_strings_cc splink dedupe   # about 5 minutes
+python bench/matching.py --test 1500 --train 800                                # about 1 minute
+```
+
+Rival set-up mistakes are easy to make. Our first runs gave Splink 3% recall and Dedupe 4% precision, both from our errors: a fixed threshold, and unbalanced labels. If you can make a rival score higher, open an issue.

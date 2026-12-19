@@ -14,6 +14,16 @@ dependencies = ["pydantic>=2.7"]
 [project.optional-dependencies]
 openai = ["openai>=1.0"]
 dev = ["pytest>=8.0"]
+bench = [
+    "certifi",
+    "rapidfuzz>=3.0",
+    "scikit-learn>=1.4",
+    "pandas>=2.0",
+    "fastembed>=0.4",
+    "splink>=4.0",
+    "dedupe>=3.0",
+    "BTrees<6",  # dedupe 3.0.3 calls IFBucket.byValue, removed in BTrees 6
+]
 
 [project.scripts]
 supplier-name-match = "supplier_name_match.cli:main"
